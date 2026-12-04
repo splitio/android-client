@@ -43,7 +43,7 @@ public class MySegmentsSynchronizerRegistryImpl implements MySegmentsSynchronize
     }
 
     @Override
-    public void synchronizeMySegments() {
+    public synchronized void synchronizeMySegments() {
         executeForAll(MySegmentsSynchronizer::synchronizeMySegments);
 
         mSynchronizedSegments.set(true);
