@@ -203,24 +203,7 @@ tasks.register('javadocJar', Jar) {
     archiveVersion = splitVersion
     archiveClassifier = 'javadoc'
     destinationDirectory = layout.buildDirectory.dir('libs')
-    def javadocDir = layout.buildDirectory.dir('intermediates/java_doc_dir/release')
-    from(javadocDir)
-    doFirst {
-        if (!javadocDir.get().asFile.exists()) {
-            throw new GradleException("Javadoc directory not found: ${javadocDir.get().asFile}")
-        }
-    }
-}
-
-afterEvaluate {
-    def agpJavadocTask = tasks.findByName('javaDocRelease') ?:
-        tasks.findByName('javaDocJar') ?:
-        tasks.findByName('javaDoc')
-    if (agpJavadocTask != null) {
-        tasks.named('javadocJar').configure {
-            dependsOn agpJavadocTask
-        }
-    }
+    // The fused plugin has no Javadoc producer; validation publishes use an empty Javadoc JAR.
 }
 
 def splitPOM = {
