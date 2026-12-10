@@ -7,6 +7,10 @@
 -keep class io.split.android.client.utils.deserializer.EventDeserializer { *; }
 -keep class io.split.android.client.dtos.** { *; }
 -keep class io.split.android.client.storage.db.** { *; }
+# AGP 9 strict full mode does not implicitly retain constructors for class-only Room keeps.
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
 -keep class io.split.android.client.service.sseclient.EventStreamParser { *; }
 -keep class io.split.android.client.service.sseclient.SseAuthToken { *; }
 -keep class io.split.android.client.service.sseclient.SseJwtToken { *; }

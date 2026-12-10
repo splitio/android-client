@@ -95,40 +95,46 @@ tasks.configureEach { task ->
 // Manually copy the merged consumer proguard file into the AAR
 afterEvaluate {
     tasks.named('bundle').configure {
+        dependsOn ':main:mergeReleaseConsumerProguardFiles'
         doLast {
             def aarFile = file("${buildDir}/outputs/aar/android-client.aar")
-            def proguardFile = file("${buildDir}/intermediates/merged_consumer_proguard_file/release/mergeReleaseConsumerProguardFiles/proguard.txt")
-            
-            if (aarFile.exists() && proguardFile.exists()) {
-                // Create temp directory to extract AAR
-                def tempDir = file("${buildDir}/tmp/aar-repack")
-                tempDir.deleteDir()
-                tempDir.mkdirs()
-                
-                // Extract AAR
-                copy {
-                    from zipTree(aarFile)
-                    into tempDir
-                }
-                
-                // Copy proguard.txt
-                copy {
-                    from proguardFile
-                    into tempDir
-                }
-                
-                // Remove lint.jar if it exists (we don't have custom lint rules)
-                def lintJar = new File(tempDir, 'lint.jar')
-                if (lintJar.exists()) {
-                    lintJar.delete()
-                    println "Removed empty lint.jar from AAR"
-                }
-                
-                // Repack AAR
-                ant.zip(destfile: aarFile, basedir: tempDir)
-                
-                println "Added consumer ProGuard rules to ${aarFile.name}"
+            def proguardFile = file("${rootDir}/main/build/intermediates/merged_consumer_proguard_file/release/mergeReleaseConsumerProguardFiles/proguard.txt")
+
+            if (!aarFile.exists()) {
+                throw new GradleException("Cannot repack consumer ProGuard rules: AAR is missing at ${aarFile}")
             }
+            if (!proguardFile.exists()) {
+                throw new GradleException("Cannot repack consumer ProGuard rules: merged rule input is missing at ${proguardFile}")
+            }
+
+            // Create temp directory to extract AAR
+            def tempDir = file("${buildDir}/tmp/aar-repack")
+            tempDir.deleteDir()
+            tempDir.mkdirs()
+
+            // Extract AAR
+            copy {
+                from zipTree(aarFile)
+                into tempDir
+            }
+
+            // Copy proguard.txt
+            copy {
+                from proguardFile
+                into tempDir
+            }
+
+            // Remove lint.jar if it exists (we don't have custom lint rules)
+            def lintJar = new File(tempDir, 'lint.jar')
+            if (lintJar.exists()) {
+                lintJar.delete()
+                println "Removed empty lint.jar from AAR"
+            }
+
+            // Repack AAR
+            ant.zip(destfile: aarFile, basedir: tempDir)
+
+            println "Added consumer ProGuard rules to ${aarFile.name}"
         }
     }
 }
