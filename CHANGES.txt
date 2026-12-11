@@ -1,3 +1,6 @@
+5.5.4 (Dec 14, 2026)
+- Fixed issue in which Room database constructors could be removed by R8/ProGuard in apps built with AGP 9.
+
 5.5.3 (Oct 28, 2026)
 - Fixed issue in which flags could be served from a stale cache preload after an update.
 - Fixed issue in which an oversized or unreadable flag row in the cache prevented the remaining flags from loading.
