@@ -1,0 +1,80 @@
+def javadocSourceProjects = providers.provider {
+    def includeConfig = configurations.findByName("include")
+    if (includeConfig == null) {
+        return []
+    }
+    includeConfig.allDependencies
+        .withType(org.gradle.api.artifacts.ProjectDependency)
+        .collect { dep ->
+            def projectPath = null
+            if (dep.metaClass.hasProperty(dep, 'dependencyProject')) {
+                projectPath = dep.dependencyProject?.path
+            } else if (dep.metaClass.hasProperty(dep, 'dependencyProjectPath')) {
+                projectPath = dep.dependencyProjectPath
+            } else if (dep.metaClass.hasProperty(dep, 'path')) {
+                projectPath = dep.path
+            }
+            return projectPath ? project(projectPath) : null
+        }
+        .findAll { it != null }
+}
+
+def javadocSourceDirsProvider = providers.provider {
+    files(javadocSourceProjects.get().collect { sourceProject ->
+        def androidExtension = sourceProject.extensions.findByName("android")
+        def sourceDirs = androidExtension?.sourceSets?.main?.java?.srcDirs ?: []
+        return sourceDirs.findAll { it.exists() }
+    })
+}
+
+def javadocBuildConfigProjectsProvider = providers.provider {
+    javadocSourceProjects.get().findAll { sourceProject ->
+        sourceProject.tasks.findByName('generateReleaseBuildConfig') != null
+    }
+}
+
+def javadocBuildConfigSourceDirsProvider = providers.provider {
+    javadocBuildConfigProjectsProvider.get().collect { sourceProject ->
+        sourceProject.layout.buildDirectory.dir('generated/source/buildConfig/release').get().asFile
+    }
+}
+
+def javadocClasspathProvider = providers.provider {
+    javadocSourceProjects.get().collectMany { sourceProject ->
+        def compileTask = sourceProject.tasks.findByName('compileReleaseJavaWithJavac')
+        def bootClasspath = sourceProject.extensions.findByName('androidComponents')?.sdkComponents?.bootClasspath
+        [compileTask?.classpath, bootClasspath].findAll { it != null }
+    }
+}
+
+def sourcesJarTask = tasks.register('sourcesJar', Jar) {
+    archiveBaseName = 'android-client'
+    archiveVersion = splitVersion
+    archiveClassifier = 'sources'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from(javadocSourceDirsProvider)
+}
+
+def javadocTask = tasks.register('generateJavadoc', Javadoc) {
+    dependsOn providers.provider {
+        javadocBuildConfigProjectsProvider.get().collect { "${it.path}:generateReleaseBuildConfig" }
+    }
+    source = files(javadocSourceDirsProvider, javadocBuildConfigSourceDirsProvider)
+    include '**/*.java'
+    destinationDir = layout.buildDirectory.dir('docs/javadoc').get().asFile
+    classpath = files(javadocClasspathProvider)
+    options {
+        encoding = 'UTF-8'
+        docEncoding = 'UTF-8'
+        charSet = 'UTF-8'
+        addStringOption('Xdoclint:none', '-quiet')
+    }
+}
+
+tasks.register('javadocJar', Jar) {
+    archiveBaseName = 'android-client'
+    archiveVersion = splitVersion
+    archiveClassifier = 'javadoc'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    from(javadocTask)
+}

@@ -171,67 +171,7 @@ dependencies {
     }
 }
 
-def javadocSourceProjects = providers.provider {
-    def includeConfig = configurations.findByName("include")
-    if (includeConfig == null) {
-        return []
-    }
-    includeConfig.allDependencies
-        .withType(org.gradle.api.artifacts.ProjectDependency)
-        .collect { dep ->
-            def projectPath = null
-            if (dep.metaClass.hasProperty(dep, 'dependencyProject')) {
-                projectPath = dep.dependencyProject?.path
-            } else if (dep.metaClass.hasProperty(dep, 'dependencyProjectPath')) {
-                projectPath = dep.dependencyProjectPath
-            } else if (dep.metaClass.hasProperty(dep, 'path')) {
-                projectPath = dep.path
-            }
-            return projectPath ? project(projectPath) : null
-        }
-        .findAll { it != null }
-}
-
-def javadocSourceDirsProvider = providers.provider {
-    files(javadocSourceProjects.get().collect { sourceProject ->
-        def androidExtension = sourceProject.extensions.findByName("android")
-        def sourceDirs = androidExtension?.sourceSets?.main?.java?.srcDirs ?: []
-        return sourceDirs.findAll { it.exists() }
-    })
-}
-
-def sourcesJarTask = tasks.register('sourcesJar', Jar) {
-    archiveBaseName = 'android-client'
-    archiveVersion = splitVersion
-    archiveClassifier = 'sources'
-    destinationDirectory = layout.buildDirectory.dir('libs')
-    from(javadocSourceDirsProvider)
-}
-
-tasks.register('javadocJar', Jar) {
-    archiveBaseName = 'android-client'
-    archiveVersion = splitVersion
-    archiveClassifier = 'javadoc'
-    destinationDirectory = layout.buildDirectory.dir('libs')
-    def javadocDir = layout.buildDirectory.dir('intermediates/java_doc_dir/release')
-    from(javadocDir)
-    doFirst {
-        if (!javadocDir.get().asFile.exists()) {
-            throw new GradleException("Javadoc directory not found: ${javadocDir.get().asFile}")
-        }
-    }
-}
-
-afterEvaluate {
-    def agpJavadocTask = tasks.findByName('javaDocRelease') ?:
-        tasks.findByName('javaDocJar') ?:
-        tasks.findByName('javaDoc')
-    if (agpJavadocTask != null) {
-        tasks.named('javadocJar').configure {
-            dependsOn agpJavadocTask
-        }
-    }
-}
+apply from: "$projectDir/gradle/javadoc.gradle"
 
 def splitPOM = {
     name = 'Split Android SDK'
