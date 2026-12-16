@@ -92,13 +92,29 @@ tasks.configureEach { task ->
     }
 }
 
+def resolveProjectPath = { String moduleName ->
+    def nestedPath = (project.path != ':') ? "${project.path}:${moduleName}" : null
+    def candidates = [":${moduleName}", nestedPath].findAll { it != null }
+    return candidates.find { findProject(it) != null }
+}
+
 // Manually copy the merged consumer proguard file into the AAR
 afterEvaluate {
+    def mainProjectPath = resolveProjectPath('main')
+    def mainProject = mainProjectPath != null ? project(mainProjectPath) : null
+    def proguardFileProvider = mainProject != null ? mainProject.layout.buildDirectory.file('intermediates/merged_consumer_proguard_file/release/mergeReleaseConsumerProguardFiles/proguard.txt') : null
+
     tasks.named('bundle').configure {
-        dependsOn ':main:mergeReleaseConsumerProguardFiles'
+        if (mainProject == null) {
+            doFirst {
+                throw new GradleException("Could not resolve the main module for ${project.path}")
+            }
+        } else {
+            dependsOn "${mainProject.path}:mergeReleaseConsumerProguardFiles"
+        }
         doLast {
             def aarFile = file("${buildDir}/outputs/aar/android-client.aar")
-            def proguardFile = file("${rootDir}/main/build/intermediates/merged_consumer_proguard_file/release/mergeReleaseConsumerProguardFiles/proguard.txt")
+            def proguardFile = proguardFileProvider.get().asFile
 
             if (!aarFile.exists()) {
                 throw new GradleException("Cannot repack consumer ProGuard rules: AAR is missing at ${aarFile}")
@@ -145,12 +161,6 @@ repositories {
 }
 
 dependencies {
-    def resolveProjectPath = { String moduleName ->
-        def nestedPath = (project.path != ':') ? "${project.path}:${moduleName}" : null
-        def candidates = [":${moduleName}", nestedPath].findAll { it != null }
-        return candidates.find { findProject(it) != null }
-    }
-
     ['main', 'logger', 'events', 'events-domain', 'api', 'http-api', 'http', 'fallback', 'backoff', 'tracker', 'submitter', 'streaming', 'streaming-support', 'executor'].each { moduleName ->
         def resolvedPath = resolveProjectPath(moduleName)
         if (resolvedPath != null) {
