@@ -7,6 +7,14 @@
 -keep class io.split.android.client.utils.deserializer.EventDeserializer { *; }
 -keep class io.split.android.client.dtos.** { *; }
 -keep class io.split.android.client.storage.db.** { *; }
+# AGP 9 strict full mode requires explicit constructor retention for Room databases.
+-keep class io.split.android.client.storage.db.** extends androidx.room.RoomDatabase {
+    <init>();
+}
+# WorkManager 2.7.1 also creates its generated Room database reflectively.
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    <init>();
+}
 -keep class io.split.android.client.service.sseclient.EventStreamParser { *; }
 -keep class io.split.android.client.service.sseclient.SseAuthToken { *; }
 -keep class io.split.android.client.service.sseclient.SseJwtToken { *; }

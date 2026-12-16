@@ -20,7 +20,7 @@ if (rootProject.name == 'android-client') {
 }
 
 ext {
-    splitVersion = '5.5.3'
+    splitVersion = '5.5.4'
     jacocoVersion = '0.8.8'
 }
 
@@ -92,43 +92,65 @@ tasks.configureEach { task ->
     }
 }
 
+def resolveProjectPath = { String moduleName ->
+    def nestedPath = (project.path != ':') ? "${project.path}:${moduleName}" : null
+    def candidates = [":${moduleName}", nestedPath].findAll { it != null }
+    return candidates.find { findProject(it) != null }
+}
+
 // Manually copy the merged consumer proguard file into the AAR
 afterEvaluate {
+    def mainProjectPath = resolveProjectPath('main')
+    def mainProject = mainProjectPath != null ? project(mainProjectPath) : null
+    def proguardFileProvider = mainProject != null ? mainProject.layout.buildDirectory.file('intermediates/merged_consumer_proguard_file/release/mergeReleaseConsumerProguardFiles/proguard.txt') : null
+
     tasks.named('bundle').configure {
+        if (mainProject == null) {
+            doFirst {
+                throw new GradleException("Could not resolve the main module for ${project.path}")
+            }
+        } else {
+            dependsOn "${mainProject.path}:mergeReleaseConsumerProguardFiles"
+        }
         doLast {
             def aarFile = file("${buildDir}/outputs/aar/android-client.aar")
-            def proguardFile = file("${buildDir}/intermediates/merged_consumer_proguard_file/release/mergeReleaseConsumerProguardFiles/proguard.txt")
-            
-            if (aarFile.exists() && proguardFile.exists()) {
-                // Create temp directory to extract AAR
-                def tempDir = file("${buildDir}/tmp/aar-repack")
-                tempDir.deleteDir()
-                tempDir.mkdirs()
-                
-                // Extract AAR
-                copy {
-                    from zipTree(aarFile)
-                    into tempDir
-                }
-                
-                // Copy proguard.txt
-                copy {
-                    from proguardFile
-                    into tempDir
-                }
-                
-                // Remove lint.jar if it exists (we don't have custom lint rules)
-                def lintJar = new File(tempDir, 'lint.jar')
-                if (lintJar.exists()) {
-                    lintJar.delete()
-                    println "Removed empty lint.jar from AAR"
-                }
-                
-                // Repack AAR
-                ant.zip(destfile: aarFile, basedir: tempDir)
-                
-                println "Added consumer ProGuard rules to ${aarFile.name}"
+            def proguardFile = proguardFileProvider.get().asFile
+
+            if (!aarFile.exists()) {
+                throw new GradleException("Cannot repack consumer ProGuard rules: AAR is missing at ${aarFile}")
             }
+            if (!proguardFile.exists()) {
+                throw new GradleException("Cannot repack consumer ProGuard rules: merged rule input is missing at ${proguardFile}")
+            }
+
+            // Create temp directory to extract AAR
+            def tempDir = file("${buildDir}/tmp/aar-repack")
+            tempDir.deleteDir()
+            tempDir.mkdirs()
+
+            // Extract AAR
+            copy {
+                from zipTree(aarFile)
+                into tempDir
+            }
+
+            // Copy proguard.txt
+            copy {
+                from proguardFile
+                into tempDir
+            }
+
+            // Remove lint.jar if it exists (we don't have custom lint rules)
+            def lintJar = new File(tempDir, 'lint.jar')
+            if (lintJar.exists()) {
+                lintJar.delete()
+                println "Removed empty lint.jar from AAR"
+            }
+
+            // Repack AAR
+            ant.zip(destfile: aarFile, basedir: tempDir)
+
+            println "Added consumer ProGuard rules to ${aarFile.name}"
         }
     }
 }
@@ -139,12 +161,6 @@ repositories {
 }
 
 dependencies {
-    def resolveProjectPath = { String moduleName ->
-        def nestedPath = (project.path != ':') ? "${project.path}:${moduleName}" : null
-        def candidates = [":${moduleName}", nestedPath].findAll { it != null }
-        return candidates.find { findProject(it) != null }
-    }
-
     ['main', 'logger', 'events', 'events-domain', 'api', 'http-api', 'http', 'fallback', 'backoff', 'tracker', 'submitter', 'streaming', 'streaming-support', 'executor'].each { moduleName ->
         def resolvedPath = resolveProjectPath(moduleName)
         if (resolvedPath != null) {
@@ -243,10 +259,28 @@ def splitPOM = {
     }
 }
 
+// CI passes -PpublishSha=<short sha> on fme-mvn publishes so each merge gets a unique version (5.5.3-<sha>)
+def publishSha = findProperty('publishSha')
+version = publishSha ? "${splitVersion}-${publishSha}" : splitVersion
+
 mavenPublishing {
-    coordinates("io.split.client", "android-client", splitVersion)
+    coordinates("io.split.client", "android-client", project.version)
     pom(splitPOM)
     publishToMavenCentral(false)
+}
+
+// Harness Maven registry (fme-mvn). Credentials come from the CI environment.
+publishing {
+    repositories {
+        maven {
+            name = 'fmeMvn'
+            url = 'https://harness0.harness.io/pkg/l7B_kbSEQD2wjrM7PShm5w/fme-mvn/maven'
+            credentials {
+                username = System.getenv('HARNESS_MAVEN_USERNAME')
+                password = System.getenv('HARNESS_MAVEN_PASSWORD')
+            }
+        }
+    }
 }
 
 // GPG signing task
@@ -449,7 +483,10 @@ afterEvaluate {
     // This causes lint to crash when consumers use checkDependencies: true
     publishing.publications.withType(MavenPublication) { publication ->
         if (publication.name == "maven") {
-            publication.artifact(tasks.named('javadocJar'))
+            // The root project does not generate javadoc, so fme-mvn SHA publishes skip the javadoc jar
+            if (!publishSha) {
+                publication.artifact(tasks.named('javadocJar'))
+            }
             publication.artifact(tasks.named('sourcesJar'))
             publication.artifacts.removeAll { artifact ->
                 artifact.file?.name?.endsWith('lint.jar') ?: false
