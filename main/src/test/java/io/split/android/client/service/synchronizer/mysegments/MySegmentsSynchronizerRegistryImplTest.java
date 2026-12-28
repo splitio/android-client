@@ -8,6 +8,9 @@ import static org.mockito.Mockito.verify;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.util.Iterator;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -154,8 +157,9 @@ public class MySegmentsSynchronizerRegistryImplTest {
 
     @Test
     public void newSynchronizerIsSynchronizedWhenRegisteredDuringRegistrySync() throws Exception {
-        Key initialKey = keyWithBucket(8);
-        Key lateKey = keyWithBucket(7);
+        Key[] keys = findKeysWithLateInsertion(false, false);
+        Key initialKey = keys[0];
+        Key lateKey = keys[1];
 
         MySegmentsSynchronizer lateSync = runRegistrationDuringSync(initialKey, lateKey);
 
@@ -163,12 +167,11 @@ public class MySegmentsSynchronizerRegistryImplTest {
     }
 
     @Test
-    public void newSynchronizerIsSynchronizedExactlyOnceWhenRegisteredIntoBucketBeingIterated() throws Exception {
-        // The existing collision chain keeps the iterator linked to this bucket, so an
-        // unlocked late registration is visited after the initial synchronizer is released.
-        Key initialKey = keyWithBucket(8, "initial-key-");
-        Key nextKey = keyWithBucket(8, "next-key-");
-        Key lateKey = keyWithBucket(8, "late-key-");
+    public void newSynchronizerIsSynchronizedExactlyOnceWhenLateRegistrationIsVisitedByIteration() throws Exception {
+        Key[] keys = findKeysWithLateInsertion(true, true);
+        Key initialKey = keys[0];
+        Key nextKey = keys[1];
+        Key lateKey = keys[2];
 
         MySegmentsSynchronizer lateSync = runRegistrationDuringSync(initialKey, lateKey, nextKey);
 
@@ -214,7 +217,7 @@ public class MySegmentsSynchronizerRegistryImplTest {
                 syncThread.start();
                 assertTrue("Initial synchronizer was not entered", initialSyncStarted.await(5, TimeUnit.SECONDS));
                 registrationThread.start();
-                awaitRegistrationBlockedOrComplete(registrationThread, registrationTask);
+                awaitRegistrationPausedOrComplete(registrationThread, registrationTask);
             } finally {
                 finishInitialSync.countDown();
             }
@@ -234,35 +237,65 @@ public class MySegmentsSynchronizerRegistryImplTest {
         return lateSync;
     }
 
-    private static void awaitRegistrationBlockedOrComplete(Thread registrationThread,
+    private static void awaitRegistrationPausedOrComplete(Thread registrationThread,
                                                             FutureTask<Void> registrationTask) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
-            if (registrationThread.getState() == Thread.State.BLOCKED || registrationTask.isDone()) {
+            Thread.State state = registrationThread.getState();
+            if (state == Thread.State.BLOCKED || state == Thread.State.WAITING
+                    || state == Thread.State.TIMED_WAITING || registrationTask.isDone()) {
                 return;
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         }
-        throw new AssertionError("Registration neither blocked nor completed during registry sync");
+        throw new AssertionError("Registration neither paused nor completed during registry sync");
     }
 
-    private static Key keyWithBucket(int bucket) {
-        return keyWithBucket(bucket, "race-key-");
-    }
-
-    private static Key keyWithBucket(int bucket, String prefix) {
-        for (int i = 0; i < 1000; i++) {
-            Key candidate = new Key(prefix + i);
-            if (bucket(candidate) == bucket) {
-                return candidate;
+    private static Key[] findKeysWithLateInsertion(boolean includeNext, boolean expectLateVisited) {
+        // The registry uses a default ConcurrentHashMap. Probe its actual iterator behavior
+        // instead of assuming a table size, hash spreading, or traversal order. If the
+        // registry's map implementation or construction changes, revisit this fixture.
+        int nextCandidates = includeNext ? 32 : 1;
+        for (int initialIndex = 0; initialIndex < 32; initialIndex++) {
+            Key initialKey = new Key("initial-key-" + initialIndex);
+            for (int nextIndex = 0; nextIndex < nextCandidates; nextIndex++) {
+                Key nextKey = includeNext ? new Key("next-key-" + nextIndex) : null;
+                for (int lateIndex = 0; lateIndex < 32; lateIndex++) {
+                    Key lateKey = new Key("late-key-" + lateIndex);
+                    if (lateInsertionIsVisited(initialKey, nextKey, lateKey) == expectLateVisited) {
+                        return includeNext
+                                ? new Key[]{initialKey, nextKey, lateKey}
+                                : new Key[]{initialKey, lateKey};
+                    }
+                }
             }
         }
-        throw new AssertionError("Could not find a key for bucket " + bucket);
+        throw new AssertionError("Could not find keys with late insertion visited=" + expectLateVisited);
     }
 
-    private static int bucket(Key key) {
-        int hash = key.hashCode();
-        // A new ConcurrentHashMap has 16 buckets and iterates them in ascending order.
-        return (hash ^ (hash >>> 16)) & 15;
+    private static boolean lateInsertionIsVisited(Key initialKey, Key nextKey, Key lateKey) {
+        ConcurrentMap<Key, Object> map = new ConcurrentHashMap<>();
+        map.put(initialKey, initialKey);
+        if (nextKey != null) {
+            map.put(nextKey, nextKey);
+        }
+
+        Iterator<Key> iterator = map.keySet().iterator();
+        if (!iterator.hasNext() || !initialKey.equals(iterator.next())) {
+            return false;
+        }
+        map.put(lateKey, lateKey);
+
+        boolean nextVisited = nextKey == null;
+        while (iterator.hasNext()) {
+            Key key = iterator.next();
+            if (key.equals(nextKey)) {
+                nextVisited = true;
+            }
+            if (key.equals(lateKey)) {
+                return nextVisited;
+            }
+        }
+        return false;
     }
 }
