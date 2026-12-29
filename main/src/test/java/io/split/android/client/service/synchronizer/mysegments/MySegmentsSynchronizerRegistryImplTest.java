@@ -187,6 +187,7 @@ public class MySegmentsSynchronizerRegistryImplTest {
         MySegmentsSynchronizer lateSync = mock(MySegmentsSynchronizer.class);
         CountDownLatch initialSyncStarted = new CountDownLatch(1);
         CountDownLatch finishInitialSync = new CountDownLatch(1);
+        CountDownLatch registrationAttempted = new CountDownLatch(1);
         doAnswer(invocation -> {
             initialSyncStarted.countDown();
             if (!finishInitialSync.await(10, TimeUnit.SECONDS)) {
@@ -206,6 +207,7 @@ public class MySegmentsSynchronizerRegistryImplTest {
             return null;
         });
         FutureTask<Void> registrationTask = new FutureTask<>(() -> {
+            registrationAttempted.countDown();
             mRegistry.registerMySegmentsSynchronizer(lateKey, lateSync);
             return null;
         });
@@ -217,6 +219,7 @@ public class MySegmentsSynchronizerRegistryImplTest {
                 syncThread.start();
                 assertTrue("Initial synchronizer was not entered", initialSyncStarted.await(5, TimeUnit.SECONDS));
                 registrationThread.start();
+                assertTrue("Registration was not attempted", registrationAttempted.await(5, TimeUnit.SECONDS));
                 awaitRegistrationPausedOrComplete(registrationThread, registrationTask);
             } finally {
                 finishInitialSync.countDown();
