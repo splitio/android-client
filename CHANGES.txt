@@ -1,3 +1,6 @@
+5.5.5 (Dec 30, 2026)
+- Fixed race condition in which a client created during SDK initialization could miss its initial memberships fetch until the next periodic sync.
+
 5.5.4 (Dec 14, 2026)
 - Fixed issue in which Room database constructors could be removed by R8/ProGuard in apps built with AGP 9.
 
